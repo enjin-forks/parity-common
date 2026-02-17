@@ -37,8 +37,23 @@ macro_rules! impl_prepend_compact_input {
 
 		impl<'a, I: Input> Input for PrependCompactInput<'a, I> {
 			fn remaining_len(&mut self) -> Result<Option<usize>, Error> {
+				use core::cell::RefCell;
+				thread_local! {
+					static IN_REMAINING_LEN: RefCell<u32> = const { RefCell::new(0) };
+				}
+				let is_recursive = IN_REMAINING_LEN.try_with(|flag| *flag.borrow() > 0).unwrap_or(true);
+				if is_recursive {
+					return Ok(None);
+				}
+				IN_REMAINING_LEN.with(|flag| {
+					*flag.borrow_mut() += 1;
+				});
 				let remaining_compact = self.encoded_len.len().saturating_sub(self.read);
-				Ok(self.inner.remaining_len()?.map(|len| len.saturating_add(remaining_compact)))
+				let result = self.inner.remaining_len();
+				IN_REMAINING_LEN.with(|flag| {
+					*flag.borrow_mut() -= 1;
+				});
+				result.map(|len| len.map(|len| len.saturating_add(remaining_compact)))
 			}
 
 			fn read(&mut self, into: &mut [u8]) -> Result<(), Error> {
